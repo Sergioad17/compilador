@@ -199,7 +199,8 @@ summary {
   padding: 8px 12px;
   font-size: 12px;
 }
-.panel-content.translation-content {
+.panel-content.translation-content,
+.panel-content.intermediate-content {
   overflow: hidden;
   padding: 0;
 }
@@ -420,31 +421,50 @@ pre {
   white-space: pre;
   overflow: auto;
 }
-.intermediate-code {
-  margin: 0;
-  tab-size: 4;
-}
-.intermediate-comparison {
+.intermediate-view {
+  height: 100%;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-  gap: 12px;
+  grid-template-rows: auto minmax(0, 1fr);
 }
-.intermediate-comparison section {
+.intermediate-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 6px 12px;
+  background: var(--surface, #232323);
+  border-bottom: 1px solid var(--border);
+}
+.intermediate-header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+.intermediate-removed {
+  color: #f3a4ae;
+}
+.intermediate-added {
+  color: #8cdbad;
+}
+.intermediate-count {
+  margin-left: auto;
+  color: #a9a9a9;
+}
+.intermediate-diff {
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
-.intermediate-comparison h3 {
-  margin: 0 0 6px;
-  font-size: 13px;
+.intermediate-diff :is(.monaco-diff-editor, .monaco-editor) {
+  --vscode-diffEditor-insertedLineBackground: rgb(62 154 103 / 20%);
+  --vscode-diffEditor-insertedTextBackground: rgb(77 179 119 / 27%);
+  --vscode-diffEditor-removedLineBackground: rgb(208 87 106 / 19%);
+  --vscode-diffEditor-removedTextBackground: rgb(231 101 121 / 28%);
 }
-.intermediate-comparison p {
-  margin: 0 0 6px;
-  font-size: 12px;
-}
-.intermediate-comparison pre {
-  white-space: pre;
-  overflow: auto;
-  padding: 8px;
-  border: 1px solid var(--border);
+.intermediate-message {
+  margin: 10px 12px;
 }
 aside.assistant {
   border-left: 1px solid var(--border);

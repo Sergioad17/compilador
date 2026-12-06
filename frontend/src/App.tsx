@@ -24,6 +24,7 @@ import { SettingsView } from "./views/SettingsView";
 import { LexicalAnalysisView } from "./views/LexicalAnalysisView";
 import { SyntaxAnalysisView } from "./views/SyntaxAnalysisView";
 import { TranslationView } from "./views/TranslationView";
+import { IntermediateCodeView } from "./views/IntermediateCodeView";
 import { AIStatusIndicator } from "./views/AIStatusIndicator";
 import { CommandPalette, type Action } from "./views/CommandPalette";
 import {
@@ -473,7 +474,7 @@ export function App() {
               ))}
             </nav>
             <div
-              className={`panel-content ${ide.panel === "Consola" ? "console-content" : ""} ${ide.panel === "Traduccion" ? "translation-content" : ""}`}
+              className={`panel-content ${ide.panel === "Consola" ? "console-content" : ""} ${ide.panel === "Traduccion" ? "translation-content" : ""} ${ide.panel === "Codigo intermedio" ? "intermediate-content" : ""}`}
             >
               {ide.notice && (
                 <p role="alert" className="notice">
@@ -591,21 +592,7 @@ export function App() {
                 />
               )}
               {ide.panel === "Codigo intermedio" && (
-                ide.intermediate?.optimization ? (
-                  <div className="intermediate-comparison">
-                    <section>
-                      <h3>TAC original</h3>
-                      <pre className="intermediate-code">{ide.intermediate.text}</pre>
-                    </section>
-                    <section>
-                      <h3>TAC optimizado</h3>
-                      <p>Plegado de constantes · Operaciones simplificadas: {ide.intermediate.optimization.foldedCount}</p>
-                      <pre className="intermediate-code">{ide.intermediate.optimization.text}</pre>
-                    </section>
-                  </div>
-                ) : (
-                  <pre className="intermediate-code">{ide.intermediate?.text || "Genera el codigo intermedio con F10."}</pre>
-                )
+                <IntermediateCodeView result={ide.intermediate} fontSize={ide.preferences.fontSize} />
               )}
               {ide.panel === "Consola" && (
                 <ConsoleView
