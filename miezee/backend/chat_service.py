@@ -4,6 +4,7 @@ import ast
 import difflib
 import json
 import re
+import unicodedata
 
 from miezee.ai.ai_client import AIClient
 from miezee.backend.contract import analyze_python
@@ -253,6 +254,31 @@ def _attachment_context(
     return context, has_code_selection
 
 
+def _is_explanation_request(message: str) -> bool:
+    normalized = "".join(
+        character
+        for character in unicodedata.normalize("NFD", message.lower())
+        if unicodedata.category(character) != "Mn"
+    )
+    explicit_change = re.search(
+        r"/(?:generarpantalla|generarfuncion|ajustarpantalla|"
+        r"arreglarpantalla|corregir)\b",
+        normalized,
+    )
+    if explicit_change:
+        return False
+    return bool(
+        re.search(
+            r"\b(?:explica|explicame|explicar|explique|expliques|"
+            r"explicacion|describe|describeme|dime)\b|"
+            r"\b(?:que hace|para que sirve|como funciona|que significa|"
+            r"que sucede|que pasa|ayudame a entender|quiero entender|"
+            r"necesito entender)\b",
+            normalized,
+        )
+    )
+
+
 def chat(payload: dict) -> dict:
     message = payload.get("message", "")
     source = payload.get("source", "")
@@ -265,6 +291,8 @@ def chat(payload: dict) -> dict:
     attachment_context, has_code_selection = _attachment_context(
         attachments, source
     )
+    if has_code_selection and _is_explanation_request(str(message)):
+        mode = "chat"
     if mode != "chat":
         client = GenerationClient()
     elif has_code_selection:

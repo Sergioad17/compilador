@@ -59,6 +59,11 @@ export interface IntermediateCode {
   ok: boolean;
   text: string;
   instructions: { op: string; arg1: string; arg2: string; result: string; line: number }[];
+  optimization?: {
+    foldedCount: number;
+    text: string;
+    instructions: IntermediateCode["instructions"];
+  };
   errors?: Analysis["errors"];
   metadata?: {
     format: "TAC";

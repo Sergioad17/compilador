@@ -33,6 +33,10 @@ Las colecciones evaluan sus elementos en orden, las asignaciones aumentadas no r
 
 Cada resultado incluye metadatos de formato, version, lenguaje de origen, cantidad de lineas e instrucciones. Antes de entregar el TAC se comprueba que no existan etiquetas duplicadas ni saltos hacia etiquetas inexistentes.
 
+## Optimización
+
+Al pulsar `F10`, el panel presenta el TAC original y el TAC optimizado. El **plegado de constantes** calcula las operaciones `+`, `-`, `*`, `//` y `%` entre dos literales enteros de hasta 64 dígitos. Por ejemplo, `(MULT, 3, 4, t1)` se convierte en `(ASSIGN, 12, _, t1)` y conserva el temporal y la línea de origen. Las operaciones con variables y las que dividen entre cero conservan sus instrucciones originales.
+
 ## Condiciones de generacion
 
 El generador y el backend ejecutan primero los analisis lexico, sintactico y semantico. Si existe un error, devuelven un resultado fallido y no producen instrucciones TAC. Las advertencias semanticas conservadoras no bloquean la generacion. La compilacion a AST y bytecode se realiza sin ejecutar el programa del usuario.

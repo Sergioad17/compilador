@@ -590,7 +590,23 @@ export function App() {
                   }}
                 />
               )}
-              {ide.panel === "Codigo intermedio" && <pre className="intermediate-code">{ide.intermediate?.text || "Genera el codigo intermedio con F10."}</pre>}
+              {ide.panel === "Codigo intermedio" && (
+                ide.intermediate?.optimization ? (
+                  <div className="intermediate-comparison">
+                    <section>
+                      <h3>TAC original</h3>
+                      <pre className="intermediate-code">{ide.intermediate.text}</pre>
+                    </section>
+                    <section>
+                      <h3>TAC optimizado</h3>
+                      <p>Plegado de constantes · Operaciones simplificadas: {ide.intermediate.optimization.foldedCount}</p>
+                      <pre className="intermediate-code">{ide.intermediate.optimization.text}</pre>
+                    </section>
+                  </div>
+                ) : (
+                  <pre className="intermediate-code">{ide.intermediate?.text || "Genera el codigo intermedio con F10."}</pre>
+                )
+              )}
               {ide.panel === "Consola" && (
                 <ConsoleView
                   {...ide.terminal}

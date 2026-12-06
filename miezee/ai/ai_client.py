@@ -42,7 +42,11 @@ class AIClient:
         user_message = {"role": "user", "content": message}
         if images:
             user_message["images"] = images
+        model_family = self.settings.ollama_model.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+        # Qwen3 can exhaust the request timeout before returning visible text.
+        model_options = {"think": False} if model_family == "qwen3" else {}
         payload = {
+            **model_options,
             "model": self.settings.ollama_model,
             "stream": False,
             "messages": [
@@ -59,6 +63,7 @@ class AIClient:
         if text:
             return text
         generate_payload = {
+            **model_options,
             "model": self.settings.ollama_model,
             "stream": False,
             "system": SYSTEM_PROMPT,

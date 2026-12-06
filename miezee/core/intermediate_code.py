@@ -1,5 +1,7 @@
 import ast
+import re
 from dataclasses import asdict, dataclass
+from operator import add, floordiv, mod, mul, sub
 
 from miezee.core.python_analyzer import PythonAnalyzer
 
@@ -11,6 +13,40 @@ class IRInstruction:
     arg2: str = "_"
     result: str = "_"
     line: int = 0
+
+
+_INTEGER_LITERAL = re.compile(r"-?[0-9]{1,64}")
+_INTEGER_OPERATIONS = {"ADD": add, "SUB": sub, "MULT": mul, "FLOORDIV": floordiv, "MOD": mod}
+
+
+def _fold_integer_constants(instructions: list[IRInstruction]) -> tuple[list[IRInstruction], int]:
+    optimized = []
+    folded_count = 0
+    for item in instructions:
+        operation = _INTEGER_OPERATIONS.get(item.op)
+        if operation and _INTEGER_LITERAL.fullmatch(item.arg1) and _INTEGER_LITERAL.fullmatch(item.arg2):
+            try:
+                value = operation(int(item.arg1), int(item.arg2))
+            except ZeroDivisionError:
+                # The original instruction must still raise at runtime.
+                pass
+            else:
+                item = IRInstruction("ASSIGN", str(value), result=item.result, line=item.line)
+                folded_count += 1
+        optimized.append(item)
+    return optimized, folded_count
+
+
+def _format_tac(instructions: list[IRInstruction]) -> str:
+    lines = [
+        "# CODIGO INTERMEDIO TAC - ORIGEN PYTHON",
+        "# Formato: indice | (operacion, argumento1, argumento2, resultado) | linea",
+    ]
+    lines.extend(
+        f"{index:04d} | ({item.op}, {item.arg1}, {item.arg2}, {item.result}) | {item.line}"
+        for index, item in enumerate(instructions, 1)
+    )
+    return "\n".join(lines)
 
 
 class PythonIntermediateCodeGenerator:
@@ -54,12 +90,16 @@ class PythonIntermediateCodeGenerator:
                 "errors": [{"code": "IR-INTERNO", "line": 0, "explanation": message} for message in integrity_errors],
                 "metadata": self._metadata(source, 0),
             }
-        text = ["# CODIGO INTERMEDIO TAC - ORIGEN PYTHON", "# Formato: indice | (operacion, argumento1, argumento2, resultado) | linea"]
-        text += [f"{index:04d} | ({item.op}, {item.arg1}, {item.arg2}, {item.result}) | {item.line}" for index, item in enumerate(self.instructions, 1)]
+        optimized, folded_count = _fold_integer_constants(self.instructions)
         return {
             "ok": True,
-            "text": "\n".join(text),
+            "text": _format_tac(self.instructions),
             "instructions": [asdict(item) for item in self.instructions],
+            "optimization": {
+                "foldedCount": folded_count,
+                "text": _format_tac(optimized),
+                "instructions": [asdict(item) for item in optimized],
+            },
             "errors": [],
             "metadata": self._metadata(source, len(self.instructions)),
         }

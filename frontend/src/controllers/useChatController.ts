@@ -18,6 +18,56 @@ export const chatCommands = [
   "/limpiar",
   "/estado",
 ];
+
+type ChatMode =
+  | "chat"
+  | "ajustar_pantalla"
+  | "pantalla"
+  | "funcion"
+  | "corregir"
+  | "programa";
+
+function normalizedIntent(message: string) {
+  return message
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+export function classifyChatMode(
+  message: string,
+  attachments: ChatAttachment[] = [],
+): ChatMode {
+  const lower = normalizedIntent(message);
+  if (/^\s*\/explicar\b/.test(lower)) return "chat";
+  if (/\/ajustarpantalla\b/.test(lower)) return "ajustar_pantalla";
+  if (/\/generarpantalla\b/.test(lower)) return "pantalla";
+  if (/\/generarfuncion\b/.test(lower)) return "funcion";
+  if (/\/arreglarpantalla\b|\/corregir\b/.test(lower)) return "corregir";
+
+  const asksForExplanation =
+    /\b(explica|explicame|explicar|explique|expliques|explicacion|describe|describeme|dime)\b/.test(lower) ||
+    /\b(que hace|para que sirve|como funciona|que significa|que sucede|que pasa)\b/.test(lower) ||
+    /\b(ayudame a entender|quiero entender|necesito entender)\b/.test(lower);
+  if (asksForExplanation) return "chat";
+
+  const asksForCorrection =
+    /\b(arregla|corrige|modifica|repara|refactoriza|reescribe)\b/.test(lower);
+  if (asksForCorrection) return "corregir";
+
+  const asksForGeneration =
+    /\b(crea|crear|genera|generar|haz|has|realiza|implementa|desarrolla|hagas|agrega|anade)\b/.test(lower) ||
+    (/\b(quiero|necesito)\b/.test(lower) &&
+      /\b(programa|pantalla|interfaz|codigo|funcion|menu|script|aplicacion)\b/.test(lower));
+  if (asksForGeneration)
+    return /\b(pantalla|interfaz|ventana|menu)\b/.test(lower)
+      ? "pantalla"
+      : "programa";
+
+  if (attachments.some((item) => item.selectionContext)) return "chat";
+  return "chat";
+}
+
 export function useChatController(options: {
   source: string;
   documentId: string;
@@ -53,43 +103,7 @@ export function useChatController(options: {
         add("assistant", local);
         return;
       }
-      const lower = message
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "");
-      let mode =
-        /^\/explicar\b|^\s*(explica|que hace|como funciona|que es)\b/.test(
-          lower,
-        )
-          ? "chat"
-          : /\/ajustarpantalla/.test(lower)
-            ? "ajustar_pantalla"
-            : /\/generarpantalla/.test(lower)
-            ? "pantalla"
-            : /\/generarfuncion/.test(lower)
-              ? "funcion"
-              : /\/arreglarpantalla|\/corregir|\b(arregla|corrige|modifica|repara)\b/.test(
-                    lower,
-                  )
-                ? "corregir"
-                : /\b(crea|crear|genera|generar|haz|has|realiza|implementa|desarrolla|hagas)\b/.test(
-                      lower,
-                    ) ||
-                    (/\b(quiero|necesito)\b/.test(lower) &&
-                      /programa|pantalla|interfaz|codigo|funcion|menu/.test(
-                        lower,
-                      ))
-                  ? /pantalla|interfaz|ventana|menu/.test(lower)
-                    ? "pantalla"
-                    : "programa"
-                  : "chat";
-      if (
-        attachments.length > 0 &&
-        mode !== "chat" &&
-        !/\/generar|\/corregir|\/arreglar|\/ajustar|codigo|programa|pantalla|interfaz|funcion|menu|script|aplicacion/.test(lower)
-      ) {
-        mode = "chat";
-      }
+      const mode = classifyChatMode(message, attachments);
       nativeId.current = crypto.randomUUID();
       const result = await backend.chat(
         {
