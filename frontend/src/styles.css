@@ -684,6 +684,10 @@ aside.assistant {
   background: #58b97a;
   box-shadow: 0 0 6px #58b97a99;
 }
+.ai-remote .ai-status-dot {
+  background: #bd99f2;
+  box-shadow: 0 0 7px #ad7aeaa0;
+}
 .ai-working .ai-status-dot {
   background: #65a9d8;
   box-shadow: 0 0 7px #65a9d8aa;
@@ -1040,6 +1044,113 @@ aside.assistant {
   gap: 8px;
   font-size: 12px;
   margin-bottom: 16px;
+}
+.connection-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.connection-fields legend {
+  width: 100%;
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--border);
+  font-weight: 600;
+}
+.connection-result {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.connection-result p {
+  margin: 3px 0 0;
+  color: #bdbac3;
+  line-height: 1.4;
+}
+.connection-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.connection-actions button,
+.connection-fields button {
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+}
+.connection-actions .connection-primary,
+.connection-fields .connection-primary {
+  background: #57416d;
+  border-color: #80659b;
+  color: #f6efff;
+}
+.connection-primary:hover:not(:disabled) {
+  filter: brightness(1.14);
+}
+.connection-actions .connection-dismiss {
+  color: #c8c6ce;
+}
+.ollama-startup p {
+  margin: 10px 0 0;
+  color: #c8c6ce;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.server-transfer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 285px);
+  margin: 16px auto;
+}
+.server-transfer-device {
+  flex: 0 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  background: #352a43;
+  color: #d8bafd;
+  border: 1px solid #644b80;
+  border-radius: 9px;
+}
+.server-transfer-link {
+  flex: 1;
+  position: relative;
+  height: 1px;
+  background: #73568f;
+}
+.server-transfer-packet {
+  position: absolute;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: #d6aaff;
+  box-shadow: 0 0 9px #c894ffb0;
+  animation: server-packet-travel 1.7s linear infinite;
+}
+.server-transfer-packet.returning {
+  top: 3px;
+  background: #93bbf4;
+  box-shadow: 0 0 8px #83b8ff90;
+  animation-direction: reverse;
+  animation-delay: -0.6s;
+}
+@keyframes server-packet-travel {
+  from { left: 0; }
+  to { left: calc(100% - 7px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .server-transfer-packet {
+    animation: none;
+    left: 33%;
+  }
+  .server-transfer-packet.returning { left: 66%; }
 }
 .palette-backdrop {
   align-items: flex-start;

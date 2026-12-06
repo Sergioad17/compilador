@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { AIStatusKind, Analysis, Document, IntermediateCode, Panel, Preferences } from "../models/ide";
+import type { Analysis, Document, IntermediateCode, Panel } from "../models/ide";
 import { backend } from "../services/backend";
-import { isTauri } from "@tauri-apps/api/core";
 import { useConsoleController } from "./useConsoleController";
 import { useChatController, chatCommands } from "./useChatController";
+import { useOllamaConnection } from "./useOllamaConnection";
 
 export function useIdeController() {
   const [documents, setDocuments] = useState<Document[]>([
@@ -22,40 +22,16 @@ export function useIdeController() {
   const revision = useRef(0);
   const saving = useRef(false);
   const [root, setRoot] = useState<string>();
-  const [hasPreferences] = useState(() =>
-    Boolean(localStorage.getItem("miezee.preferences")),
-  );
   const [files, setFiles] = useState<{ name: string; path: string }[]>([]);
-  const [preferences, setPreferences] = useState<Preferences>(() => {
-    try {
-      return {
-        theme: "Default",
-        fontSize: 14,
-        url: "http://localhost:11434",
-        model: "qwen3:14b",
-        ...JSON.parse(localStorage.getItem("miezee.preferences") || "{}"),
-      };
-    } catch {
-      return {
-        theme: "Default",
-        fontSize: 14,
-        url: "http://localhost:11434",
-        model: "qwen3:14b",
-      };
-    }
-  });
+  const connection = useOllamaConnection();
+  const { preferences, setPreferences, status: aiStatus } = connection;
   const [visibility, setVisibility] = useState({
     explorer: true,
     chat: true,
     bottom: true,
   });
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState<"general" | "server" | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [aiStatus, setAiStatus] = useState("Comprobando modelo local...");
-  const [aiStatusKind, setAiStatusKind] = useState<AIStatusKind>("checking");
-  const [aiStatusDetail, setAiStatusDetail] = useState(
-    "Miezee esta comprobando si Ollama responde y si el modelo esta instalado.",
-  );
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const terminal = useConsoleController(setNotice);
   const active = documents.find((document) => document.id === activeId)!;
@@ -64,71 +40,6 @@ export function useIdeController() {
   useEffect(() => {
     void refresh();
   }, []);
-  useEffect(() => {
-    if (!hasPreferences && isTauri())
-      void backend
-        .settings()
-        .then((settings) =>
-          setPreferences((value) => ({ ...value, ...settings })),
-        )
-        .catch((error) => setNotice(String(error)));
-  }, []);
-  useEffect(() => {
-    localStorage.setItem("miezee.preferences", JSON.stringify(preferences));
-  }, [preferences]);
-  useEffect(() => {
-    if (!isTauri()) {
-      setAiStatusKind("disconnected");
-      setAiStatusDetail(
-        "La vista web no se conecta al backend. Abre Miezee como aplicacion Tauri.",
-      );
-      setAiStatus("Vista web · backend desconectado");
-      return;
-    }
-    setAiStatus("Comprobando modelo...");
-    setAiStatusKind("checking");
-    setAiStatusDetail(
-      `Comprobando Ollama y el modelo ${preferences.model}. Espera unos segundos.`,
-    );
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      backend
-        .status(preferences.url, preferences.model)
-        .then((result) => {
-          if (cancelled) return;
-          setAiStatus(result.text);
-          if (result.available) {
-            setAiStatusKind("ready");
-            setAiStatusDetail(
-              `Ollama responde y el modelo ${preferences.model} esta instalado. Puedes usar el asistente.`,
-            );
-          } else if (result.text === "Modelo no instalado") {
-            setAiStatusKind("missing");
-            setAiStatusDetail(
-              `Ollama esta activo, pero falta ${preferences.model}. Ejecuta: ollama pull ${preferences.model}`,
-            );
-          } else {
-            setAiStatusKind("offline");
-            setAiStatusDetail(
-              "No se puede contactar con Ollama. Abre Ollama o ejecuta ollama serve.",
-            );
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setAiStatus("Ollama no disponible");
-            setAiStatusKind("offline");
-            setAiStatusDetail(
-              "No se puede contactar con Ollama. Abre Ollama o ejecuta ollama serve.",
-            );
-          }
-        });
-    }, 500);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [preferences.url, preferences.model]);
   async function refresh(folder = root) {
     try {
       const data = await backend.listFiles(folder);
@@ -290,7 +201,7 @@ export function useIdeController() {
             .join("\n") || "Sin errores."
         : "Analiza el archivo primero.";
     if (lower === "/estado")
-      return `Analizador local disponible. IA: ${aiStatus}. Modelo configurado: ${preferences.model}.`;
+      return `Analizador local disponible. IA: ${aiStatus.text}. Modelo configurado: ${preferences.model}.`;
     if (lower === "/tipos")
       return "Python: int, float, bool, str, list, tuple, dict, set y clases. Las anotaciones son opcionales.";
     if (lower === "/reglas")
@@ -322,7 +233,8 @@ export function useIdeController() {
       const ctrl = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       if (key === "escape") {
-        setSettingsOpen(false);
+        setSettingsOpen(null);
+        connection.dismissStartup();
         setPaletteOpen(false);
         document
           .querySelectorAll(".menubar details[open]")
@@ -440,9 +352,8 @@ export function useIdeController() {
     clear,
     preferences,
     setPreferences,
+    connection,
     aiStatus,
-    aiStatusKind,
-    aiStatusDetail,
     cursor,
     setCursor,
     visibility,

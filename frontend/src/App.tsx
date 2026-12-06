@@ -21,6 +21,7 @@ import { ExplorerView } from "./views/ExplorerView";
 import { HoverMenu } from "./views/HoverMenu";
 import { WindowControls } from "./views/WindowControls";
 import { SettingsView } from "./views/SettingsView";
+import { OllamaStartupView } from "./views/OllamaConnectionView";
 import { LexicalAnalysisView } from "./views/LexicalAnalysisView";
 import { SyntaxAnalysisView } from "./views/SyntaxAnalysisView";
 import { TranslationView } from "./views/TranslationView";
@@ -33,6 +34,7 @@ import {
   guardWindowClose,
 } from "./services/window";
 import { backend } from "./services/backend";
+import { isLocalOllama } from "./controllers/useOllamaConnection";
 import { isTauri } from "@tauri-apps/api/core";
 import type { Panel } from "./models/ide";
 import logo from "./assets/miezee.png";
@@ -162,7 +164,7 @@ export function App() {
       { name: "Limpiar resultados", shortcut: "Ctrl+L", run: ide.clear },
       {
         name: "Cambiar tamano de fuente",
-        run: () => ide.setSettingsOpen(true),
+        run: () => ide.setSettingsOpen("general"),
       },
     ],
     Ver: [
@@ -250,7 +252,7 @@ export function App() {
       { name: "Limpiar consola", run: ide.terminal.clear },
     ],
     Ayuda: [
-      { name: "Configuracion", run: () => ide.setSettingsOpen(true) },
+      { name: "Configuracion", run: () => ide.setSettingsOpen("general") },
       { name: "Explicar error seleccionado con IA", run: explain },
       {
         name: "Paleta de comandos",
@@ -636,12 +638,12 @@ export function App() {
             <MessageSquare size={16} />
             <span>ASISTENTE</span>
             <AIStatusIndicator
-              kind={ide.chat.busy ? "working" : ide.aiStatusKind}
-              text={ide.chat.busy ? "Procesando..." : ide.aiStatus}
+              kind={ide.chat.busy ? "working" : ide.aiStatus.kind}
+              text={ide.chat.busy ? "Procesando..." : ide.aiStatus.text}
               detail={
                 ide.chat.busy
                   ? `El modelo ${ide.preferences.model} esta generando una respuesta. Espera a que termine o usa Detener.`
-                  : ide.aiStatusDetail
+                  : ide.aiStatus.detail
               }
             />
           </header>
@@ -670,12 +672,12 @@ export function App() {
         <span className="status-end">UTF-8</span>
         <AIStatusIndicator
           footer
-          kind={ide.chat.busy ? "working" : ide.aiStatusKind}
-          text={ide.chat.busy ? "Procesando..." : ide.aiStatus}
+          kind={ide.chat.busy ? "working" : ide.aiStatus.kind}
+          text={ide.chat.busy ? "Procesando..." : ide.aiStatus.text}
           detail={
             ide.chat.busy
               ? `El modelo ${ide.preferences.model} esta generando una respuesta. Espera a que termine o usa Detener.`
-              : ide.aiStatusDetail
+              : ide.aiStatus.detail
           }
         />
       </footer>
@@ -683,7 +685,20 @@ export function App() {
         <SettingsView
           value={ide.preferences}
           update={ide.setPreferences}
-          close={() => ide.setSettingsOpen(false)}
+          connectionStatus={ide.aiStatus}
+          initialServer={ide.settingsOpen === "server"}
+          connect={ide.connection.configure}
+          close={() => ide.setSettingsOpen(null)}
+        />
+      )}
+      {!ide.settingsOpen && ide.connection.startup && (
+        <OllamaStartupView
+          status={ide.aiStatus}
+          checking={ide.connection.startup === "checking"}
+          remote={!isLocalOllama(ide.preferences.url)}
+          useLocal={() => { void ide.connection.useLocal(); }}
+          configureServer={() => ide.setSettingsOpen("server")}
+          dismiss={ide.connection.dismissStartup}
         />
       )}
       {ide.paletteOpen && (

@@ -124,7 +124,14 @@ export interface Preferences {
 export type AIStatusKind =
   | "checking"
   | "ready"
+  | "remote"
   | "working"
   | "missing"
   | "offline"
   | "disconnected";
+
+export interface AIConnectionStatus {
+  kind: AIStatusKind;
+  text: string;
+  detail: string;
+}
