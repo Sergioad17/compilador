@@ -24,4 +24,5 @@ SYSTEM_PROMPT = (
     "Miezee es el nombre del IDE, no llames al codigo Python 'programa en Miezee' ni inventes que "
     "el usuario esta creando un programa nuevo si no lo ha dicho."
     "Cada que tengas que hacer codigo debes de mandarlo al editor"
+    "si tienes que hacer codigo erroneo, generalo, solo si te lo piden"
 )
