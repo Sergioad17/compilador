@@ -32,49 +32,57 @@ class AIClient:
     def _model_family(self) -> str:
         return self.settings.ollama_model.rsplit("/", 1)[-1].split(":", 1)[0].lower()
 
-    def ask(self, message: str, images: list[str] | None = None) -> str:
+    def ask(
+        self, message: str, images: list[str] | None = None, *,
+        history: list[dict[str, str]] | None = None,
+    ) -> str:
         if not self.available:
             return OFFLINE_MESSAGE
         try:
-            return self._ask_ollama(message, images or [])
+            return self._ask_ollama(message, images or [], history or [])
         except (HTTPError, URLError, TimeoutError, ConnectionError) as exc:
             return f"Error de API: {self._friendly_error(exc)}"
         except Exception as exc:
             return f"Error local: {self._friendly_error(exc)}"
 
-    def _ask_ollama(self, message: str, images: list[str]) -> str:
+    def _ask_ollama(self, message: str, images: list[str], history: list[dict[str, str]]) -> str:
         user_message = {"role": "user", "content": message}
         if images:
             user_message["images"] = images
         # Keep general chat responsive when Qwen3 handles short questions.
         model_options = {"think": False} if self._model_family == "qwen3" else {}
+        options = {"temperature": 0.4, "num_predict": 700}
+        if history:
+            options["num_ctx"] = 8192
         payload = {
             **model_options,
             "model": self.settings.ollama_model,
             "stream": False,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
+                *history,
                 user_message,
             ],
-            "options": {
-                "temperature": 0.4,
-                "num_predict": 700,
-            },
+            "options": options.copy(),
         }
         data = self._post_ollama("/api/chat", payload)
         text = self._extract_text(data)
         if text:
             return text
+        prompt = message
+        if history:
+            prompt = (
+                "Conversacion anterior para entender las referencias del usuario:\n"
+                + json.dumps(history, ensure_ascii=False)
+                + "\n\nMensaje actual:\n" + message
+            )
         generate_payload = {
             **model_options,
             "model": self.settings.ollama_model,
             "stream": False,
             "system": SYSTEM_PROMPT,
-            "prompt": message,
-            "options": {
-                "temperature": 0.4,
-                "num_predict": 700,
-            },
+            "prompt": prompt,
+            "options": options.copy(),
         }
         if images:
             generate_payload["images"] = images

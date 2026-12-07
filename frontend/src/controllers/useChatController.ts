@@ -27,6 +27,9 @@ type ChatMode =
   | "corregir"
   | "programa";
 
+type HistoryMessage = Pick<ChatMessage, "role" | "text">;
+const MAX_HISTORY_MESSAGES = 16;
+
 function normalizedIntent(message: string) {
   return message
     .toLowerCase()
@@ -44,6 +47,11 @@ export function classifyChatMode(
   if (/\/generarpantalla\b/.test(lower)) return "pantalla";
   if (/\/generarfuncion\b/.test(lower)) return "funcion";
   if (/\/arreglarpantalla\b|\/corregir\b/.test(lower)) return "corregir";
+
+  const asksForExample = /\b(?:un|otro|algun) ejemplo\b/.test(lower);
+  const referencesPriorTopic = /\b(?:de|sobre) (?:eso|ello|esto|lo anterior)\b/.test(lower);
+  if (asksForExample && referencesPriorTopic && !/\ben el editor\b/.test(lower))
+    return "chat";
 
   const asksForExplanation =
     /\b(explica|explicame|explicar|explique|expliques|explicacion|describe|describeme|dime)\b/.test(lower) ||
@@ -83,14 +91,38 @@ export function useChatController(options: {
   ]);
   const [busy, setBusy] = useState(false);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const history = useRef<HistoryMessage[]>([]);
   const requestId = useRef(0);
   const nativeId = useRef<string>();
   const add = (role: ChatMessage["role"], text: string, attachments?: string[]) =>
     setMessages((items) => [...items, { role, text, attachments }]);
+  function addReply(message: string, reply: string) {
+    add("assistant", reply);
+    if (reply.startsWith("Error de API:") || reply.startsWith("Error local:")) return;
+    history.current = history.current.concat(
+      { role: "user", text: message },
+      { role: "assistant", text: reply },
+    ).slice(-MAX_HISTORY_MESSAGES);
+  }
+  function cancel(reportError: boolean) {
+    const token = ++requestId.current;
+    const pending = nativeId.current;
+    nativeId.current = undefined;
+    if (pending)
+      void backend.cancelChat(pending).catch((error) => {
+        if (reportError && token === requestId.current) add("assistant", String(error));
+      });
+    setBusy(false);
+  }
+  function clear() {
+    cancel(false);
+    history.current = [];
+    setMessages([]);
+  }
   async function send(message: string, attachments: ChatAttachment[] = []) {
     if (busy || !message.trim()) return;
-    if (message.toLowerCase() === "/limpiar") {
-      setMessages([]);
+    if (message.trim().toLowerCase() === "/limpiar") {
+      clear();
       return;
     }
     add("user", message, attachments.map((item) => item.name));
@@ -100,7 +132,7 @@ export function useChatController(options: {
       const local = attachments.length ? null : await options.local(message);
       if (token !== requestId.current) return;
       if (local !== null) {
-        add("assistant", local);
+        addReply(message, local);
         return;
       }
       const mode = classifyChatMode(message, attachments);
@@ -110,6 +142,7 @@ export function useChatController(options: {
           message,
           source: options.source,
           mode,
+          ...(mode === "chat" ? { history: history.current } : {}),
           settings: {
             url: options.preferences.url,
             model: options.preferences.model,
@@ -119,21 +152,22 @@ export function useChatController(options: {
         nativeId.current,
       );
       if (token !== requestId.current) return;
-      if (
-        result.code &&
-        !(await options.apply(result.code, options.documentId, options.source))
-      ) {
-        add(
-          "assistant",
-          "Se conservaron tus cambios del editor. La respuesta no se aplico.",
-        );
-        return;
+      if (result.code) {
+        const applied = await options.apply(result.code, options.documentId, options.source);
+        if (token !== requestId.current) return;
+        if (!applied) {
+          add("assistant", "Se conservaron tus cambios del editor. La respuesta no se aplico.");
+          return;
+        }
       }
-      add("assistant", result.text);
+      addReply(message, result.text);
     } catch (error) {
       if (token === requestId.current) add("assistant", String(error));
     } finally {
-      if (token === requestId.current) setBusy(false);
+      if (token === requestId.current) {
+        nativeId.current = undefined;
+        setBusy(false);
+      }
     }
   }
   function addAttachments(items: ChatAttachment[]) {
@@ -155,14 +189,7 @@ export function useChatController(options: {
     removeAttachment: (id: string) =>
       setAttachments((items) => items.filter((item) => item.id !== id)),
     clearAttachments: () => setAttachments([]),
-    clear: () => setMessages([]),
-    stop: () => {
-      requestId.current++;
-      if (nativeId.current)
-        void backend
-          .cancelChat(nativeId.current)
-          .catch((error) => add("assistant", String(error)));
-      setBusy(false);
-    },
+    clear,
+    stop: () => cancel(true),
   };
 }

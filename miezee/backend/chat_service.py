@@ -373,6 +373,34 @@ def _is_explanation_request(message: str) -> bool:
     )
 
 
+def _recent_chat_history(raw: object) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    entries = raw[-16:]
+    history: list[dict[str, str]] = []
+    remaining = 8_000
+    # Budget complete exchanges from newest to oldest.
+    for end in range(len(entries), 1, -2):
+        question, answer = entries[end - 2:end]
+        if not isinstance(question, dict) or not isinstance(answer, dict):
+            continue
+        if question.get("role") != "user" or answer.get("role") != "assistant":
+            continue
+        texts = [message.get("text") for message in (question, answer)]
+        if any(not isinstance(value, str) or not value.strip() for value in texts):
+            continue
+        question_text, answer_text = (value.strip()[:3_000] for value in texts)
+        size = len(question_text) + len(answer_text)
+        if size > remaining:
+            break
+        remaining -= size
+        history[0:0] = [
+            {"role": "user", "content": question_text},
+            {"role": "assistant", "content": answer_text},
+        ]
+    return history
+
+
 def chat(payload: dict) -> dict:
     message = payload.get("message", "")
     source = payload.get("source", "")
@@ -402,7 +430,9 @@ def chat(payload: dict) -> dict:
     )
     client.available = bool(client.settings.ollama_model)
     if mode == "chat":
-        return {"text": client.ask(message + attachment_context, images=images), "code": None}
+        history = _recent_chat_history(payload.get("history"))
+        reply = client.ask(message + attachment_context, images=images, history=history)
+        return {"text": reply, "code": None}
     instruction = {
         "funcion": "Crea funciones def, parametros y return. No agregues interfaces ni menus a menos que el usuario los solicite. Conserva las funciones existentes del archivo.",
         "pantalla": (
