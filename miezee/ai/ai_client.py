@@ -28,6 +28,10 @@ class AIClient:
     def status(self) -> str:
         return "Ejecutando localmente" if self.available else "Local no disponible"
 
+    @property
+    def _model_family(self) -> str:
+        return self.settings.ollama_model.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+
     def ask(self, message: str, images: list[str] | None = None) -> str:
         if not self.available:
             return OFFLINE_MESSAGE
@@ -42,9 +46,8 @@ class AIClient:
         user_message = {"role": "user", "content": message}
         if images:
             user_message["images"] = images
-        model_family = self.settings.ollama_model.rsplit("/", 1)[-1].split(":", 1)[0].lower()
-        # Qwen3 can exhaust the request timeout before returning visible text.
-        model_options = {"think": False} if model_family == "qwen3" else {}
+        # Keep general chat responsive when Qwen3 handles short questions.
+        model_options = {"think": False} if self._model_family == "qwen3" else {}
         payload = {
             **model_options,
             "model": self.settings.ollama_model,

@@ -5,19 +5,35 @@ import difflib
 import json
 import re
 import unicodedata
+from io import StringIO
+from sys import stdlib_module_names
 
 from miezee.ai.ai_client import AIClient
 from miezee.backend.contract import analyze_python
+from miezee.core.python_analyzer import BLOCKED_IMPORT_ROOTS, SAFE_IMPORT_ROOTS
+
+
+ALLOWED_GENERATION_IMPORTS = ", ".join(sorted(SAFE_IMPORT_ROOTS - BLOCKED_IMPORT_ROOTS))
 
 
 class GenerationClient(AIClient):
     timeout_seconds = 600
 
     def _post_ollama(self, path: str, payload: dict) -> dict:
-        payload["think"] = False
-        payload["options"]["temperature"] = 0.2
-        payload["options"]["num_predict"] = 8192
-        payload["options"]["num_ctx"] = 32768
+        qwen3 = self._model_family == "qwen3"
+        payload["think"] = qwen3
+        options = payload["options"]
+        options["num_ctx"] = 32_768
+        if qwen3:
+            options.update(
+                temperature=0.6,
+                top_p=0.95,
+                top_k=20,
+                min_p=0,
+                num_predict=12_288,
+            )
+        else:
+            options.update(temperature=0.2, num_predict=8_192)
         return super()._post_ollama(path, payload)
 
 
@@ -76,6 +92,70 @@ def extract_partial_code(text: str) -> str:
     return text.strip()
 
 
+def _remove_unused_rejected_imports(source: str, errors: list[dict]) -> str:
+    """Remove unused, standalone standard-library imports rejected by the policy."""
+    rejected: dict[int, set[str]] = {}
+    for error in errors:
+        if error["code"] == "PY-IMPORT":
+            for module in error["identifiers"]:
+                root = module.partition(".")[0]
+                if root in BLOCKED_IMPORT_ROOTS and root in stdlib_module_names:
+                    rejected.setdefault(error["line"], set()).add(module)
+    if not rejected:
+        return source
+
+    tree = ast.parse(source)
+    referenced = set()
+    for item in ast.walk(tree):
+        if isinstance(item, ast.Name):
+            referenced.add(item.id)
+        elif isinstance(item, ast.Constant) and isinstance(item.value, str):
+            # Keep potential references in strings such as annotations and __all__.
+            referenced.update(re.findall(r"\b\w+\b", unicodedata.normalize("NFKC", item.value)))
+
+    lines = StringIO(source, newline="").readlines()
+    for node in reversed(tree.body):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)) or node.lineno not in rejected:
+            continue
+        start = node.lineno - 1
+        end = node.end_lineno or node.lineno
+        tail = lines[end - 1].encode("utf-8")[node.end_col_offset:].decode("utf-8")
+        # Keep imports that share their line with another statement intact.
+        if node.col_offset or (tail.strip() and not tail.lstrip().startswith("#")):
+            continue
+        modules = rejected[node.lineno]
+        if isinstance(node, ast.ImportFrom):
+            if node.module not in modules or any(
+                alias.name == "*" or (alias.asname or alias.name) in referenced
+                for alias in node.names
+            ):
+                continue
+            remaining = []
+        else:
+            remaining = [
+                alias for alias in node.names
+                if alias.name not in modules
+                or (alias.asname or alias.name.split(".", 1)[0]) in referenced
+            ]
+            if len(remaining) == len(node.names):
+                continue
+        if remaining:
+            lines[start:end] = [ast.unparse(ast.Import(names=remaining)) + tail]
+        else:
+            lines[start:end] = [tail.lstrip()] if tail.strip() else []
+
+    candidate = "".join(lines).strip()
+    return candidate if ast.parse(candidate).body else source
+
+
+def _code_excerpt(code: str) -> str:
+    if not code:
+        return "(sin codigo recuperable)"
+    if len(code) <= 24_000:
+        return code
+    return code[:10_000] + "\n# ... parte intermedia recortada ...\n" + code[-14_000:]
+
+
 def generate_valid_code(
     client: GenerationClient,
     prompt: str,
@@ -91,17 +171,31 @@ def generate_valid_code(
         if response.startswith(("Error de API:", "Error local:")):
             return "", response
         code = extract_code(response)
+        import_repair = ""
         if code:
             analysis = analyze_python(code)
+            candidate = _remove_unused_rejected_imports(code, analysis["errors"])
+            if candidate != code:
+                code = candidate
+                analysis = analyze_python(code)
             additive_violation = mode == "ajustar_pantalla" and not preserves_existing_source(source, code)
             if analysis["ok"] and not additive_violation:
                 return code, ""
-            last_problem = (
-                "El intento modifico, elimino o reordeno lineas existentes. Conserva literalmente "
-                "todo el codigo original y agrega solo lo solicitado."
-                if additive_violation
-                else f"El analizador local encontro estos errores: {analysis['errors'][:8]}"
-            )
+            diagnostics = [
+                f"Linea {error['line']} ({error['code']}). {error['explanation']}"
+                for error in analysis["errors"][:8]
+            ]
+            if additive_violation:
+                diagnostics.append(
+                    "Conserva literalmente todas las lineas del archivo original y agrega solo lo solicitado."
+                )
+            last_problem = " ".join(diagnostics)
+            if any(error["code"] == "PY-IMPORT" for error in analysis["errors"]):
+                import_repair = (
+                    " Corrige cada importacion rechazada. Si el modulo no se usa, elimina su importacion. "
+                    "Si se usa, reemplaza todas sus referencias con una solucion que use solo los modulos "
+                    f"permitidos ({ALLOWED_GENERATION_IMPORTS}). Para rutas, usa nombres relativos o pathlib."
+                )
         else:
             partial = extract_partial_code(response)
             try:
@@ -111,7 +205,6 @@ def generate_valid_code(
                 syntax_detail = f"El codigo quedo incompleto o invalido cerca de la linea {exc.lineno}: {exc.msg}."
             last_problem = syntax_detail
             code = partial
-        excerpt = code[-18_000:] if code else "(sin codigo recuperable)"
         compact = (
             " En esta ultima oportunidad usa una implementacion compacta de maximo 350 lineas, "
             "sin omitir ninguna funcion esencial."
@@ -122,14 +215,15 @@ def generate_valid_code(
             prompt
             + "\n\nLa respuesta anterior fue rechazada. "
             + last_problem
+            + import_repair
             + compact
             + " Devuelve otra vez el ARCHIVO COMPLETO desde la primera hasta la ultima linea; "
               "no continues desde donde se corto y no incluyas explicaciones fuera de un unico bloque ```python```."
-            + f"\nFragmento anterior para diagnostico:\n```python\n{excerpt}\n```"
+            + f"\nCodigo anterior para diagnostico:\n```python\n{_code_excerpt(code)}\n```"
         )
     return "", (
-        "El modelo genero codigo incompleto o invalido despues de varios intentos. "
-        f"Ultimo diagnostico: {last_problem} El editor se conservo sin cambios."
+        "Miezee no pudo validar el codigo generado despues de varios intentos. "
+        f"{last_problem} El editor se conservo sin cambios."
     )
 
 
@@ -311,7 +405,26 @@ def chat(payload: dict) -> dict:
         return {"text": client.ask(message + attachment_context, images=images), "code": None}
     instruction = {
         "funcion": "Crea funciones def, parametros y return. No agregues interfaces ni menus a menos que el usuario los solicite. Conserva las funciones existentes del archivo.",
-        "pantalla": "Crea una interfaz real e interactiva con entradas, botones y resultados segun la solicitud, con su bucle de eventos.",
+        "pantalla": (
+            "Crea una interfaz real e interactiva con entradas, botones y resultados segun la solicitud, "
+            "con su bucle de eventos. En Tkinter usa pack o grid para los hijos de un mismo contenedor "
+            "y usa un Frame separado cuando necesites otra distribucion. "
+            "Crea los controles antes de actualizarlos. Vincula cada boton a su callback y, cuando "
+            "una accion dependa de una seleccion, usa el evento de seleccion del control para "
+            "habilitarla o deshabilitarla. Para ttk usa los estados normal y disabled. "
+            "Si hay persistencia, crea el esquema antes de consultar. Define una rutina comun para "
+            "cargar tablas, selectores e indicadores desde la base y llamala al terminar de crear la "
+            "interfaz y despues de cada operacion que cambie datos. Valida y usa los valores "
+            "introducidos en el formulario. Para modificar la fila seleccionada, usa su clave "
+            "primaria guardada al cargar la tabla, sin confundirla con una etiqueta visible. "
+            "CREATE TABLE IF NOT EXISTS no "
+            "migra una tabla existente. Si el archivo puede existir con otro esquema, verifica las "
+            "columnas y aplica una migracion segura o muestra un aviso claro sin modificar los datos. "
+            "Antes de responder, sigue el flujo completo: primera apertura, altas, cambios, "
+            "selecciones y reapertura con registros guardados. "
+            "Si una accion cambia varios registros relacionados, valida sus condiciones y confirma "
+            "todos los cambios juntos en una transaccion."
+        ),
         "ajustar_pantalla": (
             "Amplia la pantalla actual solamente con lo solicitado. Es obligatorio conservar literalmente "
             "todas las lineas existentes, en el mismo orden. Puedes insertar lineas nuevas entre ellas, "
@@ -322,6 +435,9 @@ def chat(payload: dict) -> dict:
     prompt = (
         "Devuelve el archivo Python COMPLETO y valido en un bloque ```python```. "
         "Cumple la solicitud, conserva lo no solicitado del archivo actual. "
+        f"Importa unicamente de los modulos permitidos ({ALLOWED_GENERATION_IMPORTS}). "
+        "Agrega unicamente las importaciones que el programa use. Para una base de datos o un CSV "
+        "usa una ruta relativa o pathlib. El IDE ejecuta el codigo sin la variable __file__. "
         "Usa input/print para consola, tkinter o PySide6 para interfaces, sqlite3/json/csv "
         "para datos. No uses os, sys, subprocess, eval, exec, compile, __import__, "
         "requests ni socket. Incluye el arranque de la interfaz. "

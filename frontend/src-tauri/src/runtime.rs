@@ -63,15 +63,29 @@ pub async fn start_program(
 }
 
 fn launch(source: &str, cwd: std::path::PathBuf) -> Result<Session, String> {
+    // Windows limits command-line length. Read exactly the source bytes first,
+    // leaving the same stdin available to the user's interactive program.
+    let bootstrap = concat!(
+        "exec(compile(__import__('sys').stdin.buffer.read(",
+        "int(__import__('sys').argv.pop(1))).decode('utf-8'), '<string>', 'exec'))"
+    );
     let mut command = services::python_command();
     command
-        .args(["-u", "-c", source])
+        .args(["-u", "-c", bootstrap, &source.len().to_string()])
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let input = child.stdin.take();
+    let mut input = child.stdin.take().expect("stdin is configured as piped");
+    if let Err(error) = input
+        .write_all(source.as_bytes())
+        .and_then(|_| input.flush())
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("No se pudo enviar el programa a Python: {error}"));
+    }
     let output = Arc::new(Mutex::new(Buffer::default()));
     let streams: Vec<Box<dyn Read + Send>> = vec![
         Box::new(child.stdout.take().ok_or("stdout no disponible")?),
@@ -105,7 +119,7 @@ fn launch(source: &str, cwd: std::path::PathBuf) -> Result<Session, String> {
         .collect();
     Ok(Session {
         child,
-        input,
+        input: Some(input),
         output,
         readers,
     })
@@ -153,8 +167,15 @@ pub fn stop_program(state: tauri::State<'_, Runtime>) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
-    fn interactive_input_and_unicode_output() {
-        let mut session = launch("a = input('Primer numero: ')\nb = input('Segundo numero: ')\nprint('Resultado: ', int(a)+int(b))\nprint('Numero: \\u00f1')", services::project_root()).unwrap();
+    fn large_source_preserves_interactive_input_and_unicode() {
+        let mut source = "# Línea de prueba con acentos y texto largo.\n".repeat(1000);
+        source.push_str(concat!(
+            "a = input('Primer numero: ')\n",
+            "b = input('Segundo numero: ')\n",
+            "print('Resultado: ', int(a)+int(b))\n",
+            "print('Numero: ñ')\n",
+        ));
+        let mut session = launch(&source, services::project_root()).unwrap();
         let input = session.input.as_mut().unwrap();
         writeln!(input, "1\n2").unwrap();
         input.flush().unwrap();

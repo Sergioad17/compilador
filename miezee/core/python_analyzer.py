@@ -12,6 +12,8 @@ from miezee.core.data_types import DataType, NUMERIC_TYPES, is_assignment_compat
 from miezee.core.errors import SemanticError
 from miezee.core.symbol import Symbol
 from miezee.core.symbol_table import SymbolTable
+from miezee.core.sqlite_rows import check_sqlite_rows
+from miezee.core.tkinter_layout import check_tkinter_layout
 from miezee.core.ui_model import UIScreen
 
 
@@ -52,6 +54,8 @@ SEMANTIC_CHECKS = [
     "Compatibilidad de llamadas con funciones locales",
     "Validacion de importaciones permitidas",
     "Validacion de llamadas restringidas",
+    "Deteccion de pack y grid en un mismo contenedor Tkinter",
+    "Validacion de indices en filas de consultas SQLite simples",
 ]
 
 
@@ -254,6 +258,9 @@ class PythonAnalyzer:
                 self._analyze_signature(node, signatures, errors, rules)
 
         self._analyze_type_annotations(tree, symbols, warnings, rules)
+        if isinstance(tree, ast.Module):
+            errors.extend(check_tkinter_layout(tree))
+            errors.extend(check_sqlite_rows(tree))
         scopes, name_warnings = self._semantic_scope_report(source, tree)
         warnings.extend(name_warnings)
         for error in errors:
