@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FileCode2,
   X,
@@ -28,6 +28,7 @@ import { TranslationView } from "./views/TranslationView";
 import { IntermediateCodeView } from "./views/IntermediateCodeView";
 import { AIStatusIndicator } from "./views/AIStatusIndicator";
 import { CommandPalette, type Action } from "./views/CommandPalette";
+import { WelcomeTour } from "./views/WelcomeTour";
 import {
   closeWindow,
   setWindowIcon,
@@ -58,6 +59,16 @@ export function App() {
   const layout = useLayoutController();
   const latest = useRef(ide);
   latest.current = ide;
+  const [tourOpen, setTourOpen] = useState(true);
+  function closeTour() {
+    setTourOpen(false);
+  }
+  function openTour() {
+    if (!ide.visibility.explorer) ide.toggle("explorer");
+    if (!ide.visibility.chat) ide.toggle("chat");
+    if (!ide.visibility.bottom) ide.toggle("bottom");
+    setTourOpen(true);
+  }
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -252,6 +263,7 @@ export function App() {
       { name: "Limpiar consola", run: ide.terminal.clear },
     ],
     Ayuda: [
+      { name: "Mostrar tutorial de bienvenida", run: openTour },
       { name: "Configuracion", run: () => ide.setSettingsOpen("general") },
       { name: "Explicar error seleccionado con IA", run: explain },
       {
@@ -335,7 +347,11 @@ export function App() {
           gridTemplateColumns: `${ide.visibility.explorer ? `${layout.sizes.explorer}px 4px` : "0px 0px"} minmax(0, 1fr) ${ide.visibility.chat ? `4px ${layout.sizes.chat}px` : "0px 0px"}`,
         }}
       >
-        <aside className="sidebar" hidden={!ide.visibility.explorer}>
+        <aside
+          className="sidebar"
+          hidden={!ide.visibility.explorer}
+          data-tour="explorer"
+        >
           <ExplorerView
             root={ide.root}
             files={ide.files}
@@ -395,6 +411,7 @@ export function App() {
             <div className="editor-tools">
               <button
                 title="Analizar (F5)"
+                data-tour="analyze"
                 disabled={ide.busy}
                 onClick={() => {
                   void ide.perform("analyze");
@@ -404,6 +421,7 @@ export function App() {
               </button>
               <button
                 title="Ejecutar (F6)"
+                data-tour="run"
                 disabled={ide.terminal.starting}
                 onClick={() => {
                   void ide.run();
@@ -422,6 +440,7 @@ export function App() {
               </button>
               <button
                 title="Traducir (F9)"
+                data-tour="translate"
                 disabled={ide.busy}
                 onClick={() => {
                   void ide.perform("translate");
@@ -431,6 +450,7 @@ export function App() {
               </button>
               <button
                 title="Generar codigo intermedio (F10)"
+                data-tour="intermediate"
                 disabled={ide.busy}
                 onClick={() => { void ide.perform("intermediate"); }}
               >
@@ -438,7 +458,7 @@ export function App() {
               </button>
             </div>
           </div>
-          <div className="editor-panel">
+          <div className="editor-panel" data-tour="editor">
             <CodeEditor
               id={ide.active.id}
               name={ide.active.name}
@@ -460,7 +480,11 @@ export function App() {
             hidden={!ide.visibility.bottom}
             onPointerDown={(event) => layout.resize("bottom", event)}
           />
-          <section className="bottom-panel" hidden={!ide.visibility.bottom}>
+          <section
+            className="bottom-panel"
+            hidden={!ide.visibility.bottom}
+            data-tour="bottom-panel"
+          >
             <nav className="panel-tabs">
               {panels.map((panel) => (
                 <button
@@ -633,7 +657,11 @@ export function App() {
           hidden={!ide.visibility.chat}
           onPointerDown={(event) => layout.resize("chat", event)}
         />
-        <aside className="assistant" hidden={!ide.visibility.chat}>
+        <aside
+          className="assistant"
+          hidden={!ide.visibility.chat}
+          data-tour="chat"
+        >
           <header className="panel-title">
             <MessageSquare size={16} />
             <span>ASISTENTE</span>
@@ -656,7 +684,7 @@ export function App() {
           />
         </aside>
       </div>
-      <footer className="statusbar">
+      <footer className="statusbar" data-tour="statusbar">
         <span>{ide.active.name}</span>
         <span>Python</span>
         <span className="cursor-status">Linea {ide.cursor.line}, Columna {ide.cursor.column}</span>
@@ -706,6 +734,9 @@ export function App() {
           actions={Object.values(menus).flat()}
           close={() => ide.setPaletteOpen(false)}
         />
+      )}
+      {tourOpen && !ide.settingsOpen && !ide.connection.startup && (
+        <WelcomeTour close={closeTour} />
       )}
     </main>
   );
