@@ -8,12 +8,42 @@ import unicodedata
 from io import StringIO
 from sys import stdlib_module_names
 
-from miezee.ai.ai_client import AIClient
+from miezee.ai.ai_client import AIClient, OFFLINE_MESSAGE
 from miezee.backend.contract import analyze_python
 from miezee.core.python_analyzer import BLOCKED_IMPORT_ROOTS, SAFE_IMPORT_ROOTS
 
 
 ALLOWED_GENERATION_IMPORTS = ", ".join(sorted(SAFE_IMPORT_ROOTS - BLOCKED_IMPORT_ROOTS))
+CHAT_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([^\r\n]*)\r?$", re.M)
+CHAT_OUTPUT_LANGUAGES = {"text", "txt", "plain", "plaintext", "output", "console", "traceback"}
+CHAT_CODE_EXTENSIONS = {
+    "python": "py", "py": "py", "py3": "py",
+    "sql": "sql", "html": "html", "css": "css",
+    "javascript": "js", "js": "js", "typescript": "ts", "ts": "ts",
+    "json": "json", "yaml": "yaml", "yml": "yaml", "xml": "xml",
+    "bash": "sh", "shell": "sh", "sh": "sh", "powershell": "ps1", "ps1": "ps1",
+    "c": "c", "cpp": "cpp", "c++": "cpp", "csharp": "cs", "c#": "cs",
+    "java": "java", "rust": "rs", "go": "go", "ruby": "rb", "php": "php",
+    "asm": "asm", "assembly": "asm", "pseudocode": "txt", "miezee": "miezee",
+}
+ERROR_STAGES = {
+    "lexical": ("léxico", re.compile(r"\blexic[oa]s?\b")),
+    "syntax": ("sintáctico", re.compile(r"\b(?:sintactic[oa]s?|sintaxis)\b")),
+    "semantic": ("semántico", re.compile(r"\bsemantic[oa]s?\b")),
+}
+ERROR_STAGE_GUIDANCE = {
+    "lexical": "Léxico (PY-LEXICO). Usa un carácter que Python no pueda reconocer como token.",
+    "syntax": (
+        "Sintáctico (PY-SINTAXIS). Usa tokens completos y rompe una regla de la gramática, "
+        "por ejemplo omite el signo obligatorio al final de la cabecera de un bloque. "
+        "Mantén cerradas las cadenas, los paréntesis y los otros delimitadores."
+    ),
+    "semantic": (
+        "Semántico. Usa sintaxis válida e infringe una regla que Miezee comprueba, "
+        "como los argumentos obligatorios de una función local o el contexto de una instrucción. "
+        "El fallo debe detectarse antes de ejecutar."
+    ),
+}
 
 
 class GenerationClient(AIClient):
@@ -90,6 +120,57 @@ def extract_partial_code(text: str) -> str:
     if fence:
         return text[fence.end():].split("```", 1)[0].strip()
     return text.strip()
+
+
+def _is_plain_python(code: str) -> bool:
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    # Labels such as "Resultado: 24" are also valid Python annotations.
+    return any(
+        isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+        or not isinstance(node, (ast.Expr, ast.AnnAssign))
+        for node in tree.body
+    )
+
+
+def _chat_reply(reply: str) -> dict:
+    """Route examples to the editor, including deliberately invalid code."""
+    snippets: list[dict[str, str]] = []
+    parts: list[str] = []
+    cursor = 0
+    while opening := CHAT_FENCE.search(reply, cursor):
+        fence, info = opening.groups()
+        closing = re.compile(rf"^[ \t]*{re.escape(fence[0])}{{{len(fence)},}}[ \t]*\r?$", re.M)
+        ending = closing.search(reply, opening.end())
+        end = ending.end() if ending else len(reply)
+        source = reply[opening.end():ending.start() if ending else end].strip("\r\n")
+        parts.append(reply[cursor:opening.start()])
+        labels = info.lower().split(maxsplit=1)
+        language = labels[0] if labels else ""
+        if source.strip() and language not in CHAT_OUTPUT_LANGUAGES:
+            extension = CHAT_CODE_EXTENSIONS.get(language)
+            if extension is None:
+                extension = "py" if not language and _is_plain_python(source.strip()) else "txt"
+            snippets.append({"name": f"ejemplo.{extension}", "source": source})
+            parts.append(f"\n**Fragmento {len(snippets)} abierto en el editor.**\n")
+        else:
+            parts.append(reply[opening.start():end])
+        cursor = end
+    parts.append(reply[cursor:])
+
+    standalone = reply.strip()
+    if re.fullmatch(r"`[^`\r\n]+`", standalone):
+        standalone = standalone[1:-1].strip()
+    if not cursor and _is_plain_python(standalone):
+        snippets.append({"name": "ejemplo.py", "source": standalone})
+        parts = ["**Código abierto en el editor.**"]
+
+    result = {"text": "".join(parts).strip(), "code": None}
+    if snippets:
+        result["snippets"] = snippets
+    return result
 
 
 def _remove_unused_rejected_imports(source: str, errors: list[dict]) -> str:
@@ -348,12 +429,16 @@ def _attachment_context(
     return context, has_code_selection
 
 
-def _is_explanation_request(message: str) -> bool:
-    normalized = "".join(
+def _normalize_request(message: str) -> str:
+    return " ".join("".join(
         character
         for character in unicodedata.normalize("NFD", message.lower())
         if unicodedata.category(character) != "Mn"
-    )
+    ).split())
+
+
+def _is_explanation_request(message: str) -> bool:
+    normalized = _normalize_request(message)
     explicit_change = re.search(
         r"/(?:generarpantalla|generarfuncion|ajustarpantalla|"
         r"arreglarpantalla|corregir)\b",
@@ -401,6 +486,107 @@ def _recent_chat_history(raw: object) -> list[dict[str, str]]:
     return history
 
 
+def _requested_error_examples(
+    message: str, mode: str, history: list[dict[str, str]],
+) -> tuple[str, ...] | None:
+    """Identify deliberately broken examples, optionally using the last question."""
+    text = _normalize_request(message)
+    if mode in {"corregir", "ajustar_pantalla"} or text.startswith("/"):
+        return None
+    error_word = r"\berror(?:es)?\b"
+    example = re.search(r"\b(?:ejemplos?|casos?|demostracion)\b", text)
+    deliberate = re.search(
+        r"\b(?:haz(?:me)?|hacer|haga|hagas|genera(?:me|r)?|crea(?:me|r)?|"
+        r"escribe(?:me)?|dame|dar|des|muestra(?:me)?|pon(?:me)?|quiero|necesito|provoca|prepara)\s+"
+        r"(?:(?:un|el|los|algun|varios|tres)\s+)?error(?:es)?\b",
+        text,
+    )
+    broken_code = re.search(
+        r"\b(?:codigo|programa|archivo|fragmento|script)s?\s+"
+        r"(?:con|que (?:tenga|contenga|produzca))\s+(?:(?:un|el|los|varios)\s+)?error(?:es)?\b",
+        text,
+    )
+    reviewing_source = _is_explanation_request(message) or re.search(r"\b(?:analiza|revisa|diagnostica)\b", text)
+    if not (deliberate or (example and re.search(error_word, text)) or (broken_code and not reviewing_source)):
+        if not example or not history:
+            return None
+        topic = re.search(r"\b(?:de|sobre)\s+(.+)", text[example.end():])
+        if topic and not re.match(r"(?:eso|ello|esto|lo anterior|ese tipo)\b", topic.group(1)):
+            return None
+        text = _normalize_request(history[-2]["content"])
+        if not re.search(error_word, text):
+            return None
+    if not deliberate and not broken_code and re.search(r"\bsin (?:ningun )?error(?:es)?\b", text):
+        return None
+    return tuple(stage for stage, (_, pattern) in ERROR_STAGES.items() if pattern.search(text))
+
+
+def _generate_error_examples(
+    client: AIClient, message: str, history: list[dict[str, str]],
+    images: list[str], stages: tuple[str, ...],
+) -> dict:
+    expected = ", ".join(ERROR_STAGES[stage][0] for stage in stages)
+    allow_corrected = bool(re.search(
+        r"\b(?:corrige(?:lo|la|los|las)?|correccion|corregir|corregid[oa]s?|version correct[ao])\b",
+        _normalize_request(message),
+    ))
+    guidance = " ".join(ERROR_STAGE_GUIDANCE[stage] for stage in (stages or tuple(ERROR_STAGES)))
+    requirement = f"un error de cada tipo solicitado ({expected})" if stages else "un error de una sola etapa a tu elección"
+    corrected_instruction = (
+        "Pon cada versión corregida en un bloque adicional."
+        if allow_corrected else "Entrega únicamente los fragmentos con error y una breve explicación."
+    )
+    prompt = (
+        f"{message}\n\nEsta es una demostración didáctica de errores en Python para el analizador de Miezee. "
+        f"Genera {requirement}. Usa un bloque Markdown python independiente y corto para cada ejemplo. "
+        f"{guidance} Conserva el error intencional. {corrected_instruction}"
+    )
+    feedback = ""
+    for _ in range(3):
+        reply = client.ask(prompt + feedback, images=images, history=history)
+        if reply == OFFLINE_MESSAGE or reply.startswith(("Error de API:", "Error local:")):
+            return {"text": reply, "code": None}
+        result = _chat_reply(reply)
+        detected: dict[str, list[str]] = {}
+        feedback_lines = []
+        snippets = result.get("snippets", [])
+        for index, snippet in enumerate(snippets, 1):
+            if not snippet["name"].endswith(".py"):
+                feedback_lines.append(f"Fragmento {index}. Usa la etiqueta python en el bloque.")
+                continue
+            analysis = analyze_python(snippet["source"])
+            for stage in ERROR_STAGES:
+                if analysis[stage]["status"] == "error":
+                    error = analysis["errors"][0]
+                    diagnostic = (
+                        f"Fragmento {index}. `{error['code']}` en la línea {error['line']}. "
+                        f"{error['explanation']}"
+                    )
+                    detected.setdefault(stage, []).append(diagnostic)
+                    label = ERROR_STAGES[stage][0]
+                    feedback_lines.append(f"Error {label}. {diagnostic}")
+                    break
+            else:
+                feedback_lines.append(f"Fragmento {index}. Miezee no detectó errores bloqueantes.")
+        verified_count = sum(map(len, detected.values()))
+        if (
+            detected and (not stages or set(detected) == set(stages))
+            and (allow_corrected or verified_count == len(snippets))
+        ):
+            diagnostics = [line for lines in detected.values() for line in lines]
+            result["text"] += "\n\n**Diagnóstico de Miezee**\n\n" + "\n".join(f"- {line}" for line in diagnostics)
+            return result
+        feedback = (
+            "\n\nLa respuesta anterior no cumplió el diagnóstico solicitado. "
+            + (" ".join(feedback_lines) or "No se recibió ningún bloque de código Python.")
+            + f" Envía ejemplos nuevos con {requirement}. "
+            "Las advertencias, los errores de ejecución y los mensajes impresos no cuentan. "
+            + corrected_instruction
+        )
+    goal = f"un error de tipo {expected}" if stages else "un error de análisis"
+    return {"text": f"Ollama no produjo un ejemplo que Miezee pudiera verificar como {goal}.", "code": None}
+
+
 def chat(payload: dict) -> dict:
     message = payload.get("message", "")
     source = payload.get("source", "")
@@ -414,6 +600,10 @@ def chat(payload: dict) -> dict:
         attachments, source
     )
     if has_code_selection and _is_explanation_request(str(message)):
+        mode = "chat"
+    history = _recent_chat_history(payload.get("history"))
+    error_examples = _requested_error_examples(message, mode, history)
+    if error_examples is not None:
         mode = "chat"
     if mode != "chat":
         client = GenerationClient()
@@ -429,10 +619,11 @@ def chat(payload: dict) -> dict:
         "model", client.settings.ollama_model
     )
     client.available = bool(client.settings.ollama_model)
+    if error_examples is not None:
+        return _generate_error_examples(client, message + attachment_context, history, images, error_examples)
     if mode == "chat":
-        history = _recent_chat_history(payload.get("history"))
         reply = client.ask(message + attachment_context, images=images, history=history)
-        return {"text": reply, "code": None}
+        return _chat_reply(reply)
     instruction = {
         "funcion": "Crea funciones def, parametros y return. No agregues interfaces ni menus a menos que el usuario los solicite. Conserva las funciones existentes del archivo.",
         "pantalla": (

@@ -97,6 +97,8 @@ export interface ChatMessage {
   text: string;
   attachments?: string[];
 }
+export type ChatSnippet = Pick<Document, "name" | "source">;
+
 export interface ChatAttachment {
   id: string;
   name: string;
@@ -107,7 +109,7 @@ export interface ChatAttachment {
   truncated: boolean;
   selectionContext?: {
     sourceName: string;
-    language: "python" | "miezee-educativo";
+    language: string;
     startLine: number;
     endLine: number;
     fullSource: string;

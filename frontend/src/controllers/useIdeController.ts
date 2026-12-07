@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Analysis, Document, IntermediateCode, Panel } from "../models/ide";
+import type { Analysis, ChatSnippet, Document, IntermediateCode, Panel } from "../models/ide";
 import { backend } from "../services/backend";
 import { useConsoleController } from "./useConsoleController";
 import { useChatController, chatCommands } from "./useChatController";
@@ -178,6 +178,22 @@ export function useIdeController() {
     setActiveId(id);
     return true;
   }
+  function openSnippets(snippets: ChatSnippet[]) {
+    const names = new Set(currentDocuments.current.map((document) => document.name));
+    const newDocuments = snippets.map(({ name, source }) => {
+      const lastDot = name.lastIndexOf(".");
+      const stem = name.slice(0, lastDot);
+      const extension = name.slice(lastDot);
+      let available = name;
+      for (let suffix = 2; names.has(available); suffix++) {
+        available = `${stem}_${suffix}${extension}`;
+      }
+      names.add(available);
+      return { id: crypto.randomUUID(), name: available, source };
+    });
+    setDocuments((items) => [...items, ...newDocuments]);
+    select(newDocuments[0].id);
+  }
   async function localChat(command: string): Promise<string | null> {
     const lower = command.toLowerCase();
     if (lower === "/ayuda") return chatCommands.join("\n");
@@ -218,6 +234,7 @@ export function useIdeController() {
     documentId: active.id,
     preferences,
     apply: applyGenerated,
+    openSnippets,
     local: localChat,
   });
   function clear() {

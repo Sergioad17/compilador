@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Analysis, ChatAttachment, Document, IntermediateCode } from "../models/ide";
+import type { Analysis, ChatAttachment, ChatSnippet, Document, IntermediateCode } from "../models/ide";
 
 export async function request<T>(
   command: string,
@@ -55,7 +55,7 @@ export const backend = {
   input: (text: string) => request<void>("program_input", { text }),
   stop: () => request<void>("stop_program"),
   chat: (payload: object, requestId: string) =>
-    request<{ text: string; code: string | null }>("python_request", {
+    request<{ text: string; code: string | null; snippets?: ChatSnippet[] }>("python_request", {
       operation: "chat",
       source: JSON.stringify(payload),
       requestId,

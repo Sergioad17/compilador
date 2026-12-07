@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useIdeController } from "./controllers/useIdeController";
 import { useLayoutController } from "./controllers/useLayoutController";
-import { CodeEditor } from "./views/CodeEditor";
+import { CodeEditor, editorLanguage } from "./views/CodeEditor";
 import { ConsoleView } from "./views/ConsoleView";
 import { ChatView } from "./views/ChatView";
 import { ExplorerView } from "./views/ExplorerView";
@@ -686,7 +686,7 @@ export function App() {
       </div>
       <footer className="statusbar" data-tour="statusbar">
         <span>{ide.active.name}</span>
-        <span>Python</span>
+        <span>{editorLanguage(ide.active.name)?.aliases?.[0] ?? "Texto"}</span>
         <span className="cursor-status">Linea {ide.cursor.line}, Columna {ide.cursor.column}</span>
         <span>
           {ide.busy

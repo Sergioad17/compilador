@@ -8,6 +8,14 @@ import type { Analysis, ChatAttachment } from "../models/ide";
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 loader.config({ monaco });
 
+export function editorLanguage(name: string) {
+  const extension = /\.[^.]+$/.exec(name)?.[0].toLowerCase();
+  const languages = monaco.languages.getLanguages();
+  return extension
+    ? languages.find((item) => item.extensions?.includes(extension))
+    : languages.find((item) => item.id === "python");
+}
+
 export function CodeEditor(props: {
   id: string;
   name: string;
@@ -20,6 +28,7 @@ export function CodeEditor(props: {
   attachToChat: (attachment: ChatAttachment) => void;
   openCommandPalette: () => void;
 }) {
+  const language = editorLanguage(props.name)?.id ?? "plaintext";
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const cursorSubscription = useRef<monaco.IDisposable | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -111,13 +120,13 @@ export function CodeEditor(props: {
       id: `editor-selection-${crypto.randomUUID()}`,
       name: `${props.name} (${lines})`,
       kind: "text",
-      mediaType: "text/x-python",
+      mediaType: language === "python" ? "text/x-python" : "text/plain",
       content: contextMenu.selection,
       size: new TextEncoder().encode(contextMenu.selection).byteLength,
       truncated: false,
       selectionContext: {
         sourceName: props.name,
-        language: "python",
+        language,
         startLine: contextMenu.startLine,
         endLine: contextMenu.endLine,
         fullSource: props.source,
@@ -130,7 +139,7 @@ export function CodeEditor(props: {
     <div className="code-editor" onContextMenu={openContextMenu}>
       <Editor
         path={props.id}
-        language="python"
+        language={language}
         theme="vs-dark"
         value={props.source}
         onChange={(value) => props.onChange(value ?? "")}

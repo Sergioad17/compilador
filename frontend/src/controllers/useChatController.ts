@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { ChatAttachment, ChatMessage, Preferences } from "../models/ide";
+import type { ChatAttachment, ChatMessage, ChatSnippet, Preferences } from "../models/ide";
 import { backend } from "../services/backend";
 
 export const chatCommands = [
@@ -50,23 +50,24 @@ export function classifyChatMode(
 
   const asksForExample = /\b(?:un|otro|algun) ejemplo\b/.test(lower);
   const referencesPriorTopic = /\b(?:de|sobre) (?:eso|ello|esto|lo anterior)\b/.test(lower);
-  if (asksForExample && referencesPriorTopic && !/\ben el editor\b/.test(lower))
-    return "chat";
+  if (asksForExample && referencesPriorTopic) return "chat";
 
   const asksForExplanation =
     /\b(explica|explicame|explicar|explique|expliques|explicacion|describe|describeme|dime)\b/.test(lower) ||
-    /\b(que hace|para que sirve|como funciona|que significa|que sucede|que pasa)\b/.test(lower) ||
+    /\b(que es|que hace|para que sirve|como funciona|que significa|que sucede|que pasa)\b/.test(lower) ||
     /\b(ayudame a entender|quiero entender|necesito entender)\b/.test(lower);
   if (asksForExplanation) return "chat";
 
   const asksForCorrection =
-    /\b(arregla|corrige|modifica|repara|refactoriza|reescribe)\b/.test(lower);
+    /\b(arregla|corrige|modifica|repara|refactoriza|reescribe|reestructura)\b/.test(lower) ||
+    (/^\s*(?:(?:puedes|por favor)\s+)?(?:estructura|organiza|formatea)\b/.test(lower) &&
+      /\b(codigo|archivo|script)\b/.test(lower));
   if (asksForCorrection) return "corregir";
 
   const asksForGeneration =
     /\b(crea|crear|genera|generar|haz|has|realiza|implementa|desarrolla|hagas|agrega|anade)\b/.test(lower) ||
-    (/\b(quiero|necesito)\b/.test(lower) &&
-      /\b(programa|pantalla|interfaz|codigo|funcion|menu|script|aplicacion)\b/.test(lower));
+    (/\b(quiero|necesito|escribe|escribas)\b/.test(lower) &&
+      /\b(programa|pantalla|interfaz|codigo|python|funcion|menu|script|aplicacion)\b/.test(lower));
   if (asksForGeneration)
     return /\b(pantalla|interfaz|ventana|menu)\b/.test(lower)
       ? "pantalla"
@@ -81,6 +82,7 @@ export function useChatController(options: {
   documentId: string;
   preferences: Preferences;
   apply: (code: string, id: string, original: string) => Promise<boolean>;
+  openSnippets: (snippets: ChatSnippet[]) => void;
   local: (command: string) => Promise<string | null>;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -96,12 +98,15 @@ export function useChatController(options: {
   const nativeId = useRef<string>();
   const add = (role: ChatMessage["role"], text: string, attachments?: string[]) =>
     setMessages((items) => [...items, { role, text, attachments }]);
-  function addReply(message: string, reply: string) {
+  function addReply(message: string, reply: string, snippets: ChatSnippet[] = []) {
     add("assistant", reply);
     if (reply.startsWith("Error de API:") || reply.startsWith("Error local:")) return;
     history.current = history.current.concat(
       { role: "user", text: message },
-      { role: "assistant", text: reply },
+      {
+        role: "assistant",
+        text: [reply, ...snippets.map((snippet) => `${snippet.name}\n${snippet.source}`)].join("\n\n"),
+      },
     ).slice(-MAX_HISTORY_MESSAGES);
   }
   function cancel(reportError: boolean) {
@@ -142,7 +147,7 @@ export function useChatController(options: {
           message,
           source: options.source,
           mode,
-          ...(mode === "chat" ? { history: history.current } : {}),
+          history: history.current,
           settings: {
             url: options.preferences.url,
             model: options.preferences.model,
@@ -156,11 +161,13 @@ export function useChatController(options: {
         const applied = await options.apply(result.code, options.documentId, options.source);
         if (token !== requestId.current) return;
         if (!applied) {
-          add("assistant", "Se conservaron tus cambios del editor. La respuesta no se aplico.");
+          options.openSnippets([{ name: "generado.py", source: result.code }]);
+          addReply(message, "Abrí el código generado en una pestaña nueva para conservar tu edición.");
           return;
         }
       }
-      addReply(message, result.text);
+      if (result.snippets?.length) options.openSnippets(result.snippets);
+      addReply(message, result.text, result.snippets);
     } catch (error) {
       if (token === requestId.current) add("assistant", String(error));
     } finally {
